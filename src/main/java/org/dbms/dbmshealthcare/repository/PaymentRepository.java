@@ -1,21 +1,13 @@
 package org.dbms.dbmshealthcare.repository;
 
 import java.util.List;
-import org.dbms.dbmshealthcare.constants.PaymentStatus;
+import java.util.UUID;
 import org.dbms.dbmshealthcare.model.Payment;
-import org.dbms.dbmshealthcare.config.MongoTemplateResolver;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
 @Repository
-public class PaymentRepository extends BaseMongoRepository<Payment> {
+public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
-    public PaymentRepository(MongoTemplateResolver mongoTemplateResolver) {
-        super(mongoTemplateResolver, Payment.class);
-    }
-
-    public List<Payment> findByMedicalRecordId(String medicalRecordId) {
-        return getMongoTemplate().find(Query.query(Criteria.where("medicalRecordId").is(medicalRecordId)), Payment.class);
-    }
+  List<Payment> findByMedicalRecordId(UUID medicalRecordId);
 }

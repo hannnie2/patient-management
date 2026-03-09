@@ -1,12 +1,11 @@
 package org.dbms.dbmshealthcare.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import java.util.UUID;
 
 public record RequisitionCreateDto(
-    @NotBlank
-    String medicalRecordId,
-    
-    @NotBlank
-    String testName
+    @NotNull UUID medicalRecordId,
+    @NotBlank String testName
 ) {
-} 
+}

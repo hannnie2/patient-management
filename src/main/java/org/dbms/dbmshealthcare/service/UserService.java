@@ -1,14 +1,17 @@
 package org.dbms.dbmshealthcare.service;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.dbms.dbmshealthcare.dto.UserUpdateDto;
 import org.dbms.dbmshealthcare.model.User;
 import org.dbms.dbmshealthcare.repository.UserRepository;
-import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @RequiredArgsConstructor
@@ -18,60 +21,36 @@ public class UserService implements UserDetailsService {
 
   @Override
   public User loadUserByUsername(String email) throws UsernameNotFoundException {
-    User user = userRepository.findByEmail(email);
-
-    if (user == null) {
-      throw new UsernameNotFoundException("User not found with email: " + email);
-    }
-
-    return user;
+    return userRepository.findByEmail(email)
+        .orElseThrow(() -> new UsernameNotFoundException("User not found with email: " + email));
   }
 
-  public User getUserById(String id) {
-    return userRepository.findById(id);
+  public User getUserById(UUID id) {
+    return userRepository.findById(id)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
   }
 
   public List<User> getUsers() {
     return userRepository.findAll();
   }
 
-  public void updateUser(String id, UserUpdateDto userUpdateDto) {
-    Update updates = new Update();
+  public void updateUser(UUID id, UserUpdateDto dto) {
+    User user = userRepository.findById(id)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
 
-    if (userUpdateDto.jwtId() != null) {
-      updates.set("jwt_id", userUpdateDto.jwtId());
-    }
+    if (dto.jwtId() != null) user.setJwtId(dto.jwtId());
+    if (dto.roles() != null) user.setRoles(dto.roles());
+    if (dto.name() != null) user.setName(dto.name());
+    if (dto.phoneNumber() != null) user.setPhoneNumber(dto.phoneNumber());
+    if (dto.dateOfBirth() != null) user.setDateOfBirth(dto.dateOfBirth());
 
-    if (userUpdateDto.roles() != null) {
-      updates.set("roles", userUpdateDto.roles());
-    }
-
-    if (userUpdateDto.name() != null) {
-      updates.set("name", userUpdateDto.name());
-    }
-
-    if (userUpdateDto.phoneNumber() != null) {
-      updates.set("phone_number", userUpdateDto.phoneNumber());
-    }
-    
-    if (userUpdateDto.dateOfBirth() != null) {
-      updates.set("date_of_birth", userUpdateDto.dateOfBirth());
-    }
-
-    User updatedUser = userRepository.update(id, updates);
-
-    if (updatedUser == null) {
-      throw new RuntimeException("User not updated");
-    }
+    userRepository.save(user);
   }
 
-
-  public void deleteUser(String id) {
-    User deletedUser = userRepository.delete(id);
-
-    if (deletedUser == null) {
-      throw new RuntimeException("User not deleted");
-    }
+  public void deleteUser(UUID id) {
+    User user = userRepository.findById(id)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+    user.setDeletedAt(Instant.now());
+    userRepository.save(user);
   }
-
 }

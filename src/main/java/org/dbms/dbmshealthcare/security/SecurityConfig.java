@@ -49,11 +49,6 @@ public class SecurityConfig {
                 new AntPathRequestMatcher("/api/**"),
                 new NegatedRequestMatcher(new AntPathRequestMatcher("/api/doctors", "GET"))
             ),
-// COMMENT OUT LIKE THIS WHEN INSERTING DATA
-//            new AndRequestMatcher(
-//                new AntPathRequestMatcher("/api/**"),
-//                new NegatedRequestMatcher(new AntPathRequestMatcher("/api/doctors", "GET"))
-//            ),
             new AntPathRequestMatcher("/auth/me"),
             new AntPathRequestMatcher("/auth/identity")
         ))

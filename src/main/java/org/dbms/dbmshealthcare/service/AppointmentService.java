@@ -1,218 +1,182 @@
 package org.dbms.dbmshealthcare.service;
 
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.dbms.dbmshealthcare.constants.AppointmentStatus;
 import org.dbms.dbmshealthcare.constants.Role;
-import org.dbms.dbmshealthcare.constants.SlotStatus;
 import org.dbms.dbmshealthcare.dto.AppointmentCreateDto;
 import org.dbms.dbmshealthcare.dto.AppointmentFilter;
 import org.dbms.dbmshealthcare.dto.AppointmentUpdateDto;
-import org.dbms.dbmshealthcare.dto.SlotFilter;
-import org.dbms.dbmshealthcare.exception.EntityNotFoundException;
 import org.dbms.dbmshealthcare.exception.UnauthorizedOperationException;
 import org.dbms.dbmshealthcare.model.Appointment;
-import org.dbms.dbmshealthcare.model.Doctor;
-import org.dbms.dbmshealthcare.model.Slot;
-import org.dbms.dbmshealthcare.pojo.AuthenticatedUserInfo;
+import org.dbms.dbmshealthcare.model.ProviderSchedule;
+import org.dbms.dbmshealthcare.model.pojo.AuthenticatedUserInfo;
 import org.dbms.dbmshealthcare.repository.AppointmentRepository;
-import org.dbms.dbmshealthcare.repository.DoctorRepository;
-import org.dbms.dbmshealthcare.repository.SlotRepository;
+import org.dbms.dbmshealthcare.repository.ProviderScheduleRepository;
+import org.dbms.dbmshealthcare.repository.ProviderScheduleExclusionRepository;
 import org.dbms.dbmshealthcare.utils.AuthUtils;
-import org.springframework.dao.DataAccessException;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @RequiredArgsConstructor
 public class AppointmentService {
 
-  private final SlotRepository slotRepository;
   private final AppointmentRepository appointmentRepository;
+  private final ProviderScheduleRepository scheduleRepository;
+  private final ProviderScheduleExclusionRepository scheduleExclusionRepository;
 
-  public Slot createSlot(Slot slotCreateDto) {
-    return slotRepository.save(slotCreateDto);
-  }
+  public List<LocalDateTime> getAvailableSlots(UUID providerId, LocalDate date) {
+    LocalDate weekStart = date.with(DayOfWeek.MONDAY);
+    LocalDate weekEnd = date.with(DayOfWeek.SUNDAY);
 
-  public Slot getSlotById(String id) {
-    return slotRepository.findById(id);
-  }
+    List<ProviderSchedule> schedules = scheduleRepository
+        .findActiveByProviderIdForWeek(providerId, weekStart, weekEnd);
+    if (schedules.isEmpty()) return List.of();
 
-  public List<Slot> getSlots(SlotFilter filter) {
-    if (filter == null) {
-      return slotRepository.findAll();
+    Set<LocalDate> excludedDates = scheduleExclusionRepository
+        .findByProviderIdAndExcludedDateBetween(providerId, weekStart, weekEnd)
+        .stream()
+        .map(e -> e.getExcludedDate())
+        .collect(Collectors.toSet());
+
+    Set<LocalDateTime> booked = new HashSet<>(appointmentRepository
+        .findBookedStartTimesByProviderIdAndDay(
+            providerId,
+            weekStart.atStartOfDay(),
+            weekEnd.plusDays(1).atStartOfDay()));
+
+    Map<Integer, ProviderSchedule> scheduleByDay = schedules.stream()
+        .collect(Collectors.toMap(ProviderSchedule::getDayOfWeek, s -> s));
+
+    List<LocalDateTime> available = new ArrayList<>();
+    for (LocalDate d = weekStart; !d.isAfter(weekEnd); d = d.plusDays(1)) {
+      if (excludedDates.contains(d)) continue;
+
+      ProviderSchedule schedule = scheduleByDay.get(d.getDayOfWeek().getValue());
+      if (schedule == null) continue;
+
+      LocalTime cursor = schedule.getStartTime();
+      while (!cursor.plusMinutes(schedule.getSlotDurationMinutes()).isAfter(schedule.getEndTime())) {
+        LocalDateTime slot = d.atTime(cursor);
+        if (!booked.contains(slot)) available.add(slot);
+        cursor = cursor.plusMinutes(schedule.getSlotDurationMinutes());
+      }
     }
-
-    Query query = buildQuery(filter);
-    return slotRepository.findAll(query);
-  }
-
-  public void deleteSlot(String id) {
-    AuthenticatedUserInfo authenticatedUserInfo = AuthUtils.getAuthenticatedUserInfo();
-    Slot slot = slotRepository.findById(id);
-
-    if (slot == null) {
-      throw new EntityNotFoundException("Slot not found");
-    }
-
-    if (authenticatedUserInfo.role().equals(Role.DOCTOR) && !slot.getDoctorId()
-        .equals(authenticatedUserInfo.roleId())) {
-      throw new UnauthorizedOperationException("doctor Id mismatch");
-    }
-
-    Slot deleted = slotRepository.delete(id);
-
-    if (deleted == null) {
-      throw new RuntimeException("Slot delete failed");
-    }
+    return available;
   }
 
   public List<Appointment> getAppointments(AppointmentFilter filter) {
-    AuthenticatedUserInfo authenticatedUserInfo = AuthUtils.getAuthenticatedUserInfo();
-    Role role = authenticatedUserInfo.role();
-    String roleId = authenticatedUserInfo.roleId();
+    AuthenticatedUserInfo auth = AuthUtils.getAuthenticatedUserInfo();
+    Role role = auth.role();
+    UUID roleId = auth.roleId();
 
     if (role.equals(Role.DOCTOR)) {
-      String filterDoctorId = filter.getDoctorId();
-      if (filterDoctorId != null && !roleId.equals(filterDoctorId)) {
+      if (filter.getDoctorId() != null && !roleId.equals(filter.getDoctorId())) {
         throw new UnauthorizedOperationException("doctor ID mismatch");
       }
       filter.setDoctorId(roleId);
     }
-
     if (role.equals(Role.PATIENT)) {
-      String filterPatientId = filter.getPatientId();
-      if (filterPatientId != null && !roleId.equals(filterPatientId)) {
+      if (filter.getPatientId() != null && !roleId.equals(filter.getPatientId())) {
         throw new UnauthorizedOperationException("patient ID mismatch");
       }
       filter.setPatientId(roleId);
     }
 
-    Query query = buildQuery(filter);
-    return appointmentRepository.findAll(query);
+    LocalDateTime from = filter.getFrom() != null ? filter.getFrom().atStartOfDay() : null;
+    LocalDateTime to = filter.getTo() != null ? filter.getTo().plusDays(1).atStartOfDay() : null;
+
+    return appointmentRepository.findByFilter(
+        filter.getPatientId(), filter.getDoctorId(), filter.getStatus(), from, to);
   }
 
-  public Appointment getAppointmentById(String id) {
-    AuthenticatedUserInfo authenticatedUserInfo = AuthUtils.getAuthenticatedUserInfo();
-    Role role = authenticatedUserInfo.role();
-    String roleId = authenticatedUserInfo.roleId();
+  public Appointment getAppointmentById(UUID id) {
+    AuthenticatedUserInfo auth = AuthUtils.getAuthenticatedUserInfo();
+    Appointment appointment = appointmentRepository.findById(id)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Appointment not found"));
 
-    Appointment appointment = appointmentRepository.findById(id);
-
-    if (appointment != null) {
-      if (role.equals(Role.DOCTOR) && !appointment.getDoctorId().equals(roleId)) {
-        throw new UnauthorizedOperationException("doctor ID mismatch");
-      }
-
-      if (role.equals(Role.PATIENT) && !appointment.getPatientId().equals(roleId)) {
-        throw new UnauthorizedOperationException("patient ID mismatch");
-      }
-    }
-
+    checkOwnership(auth, appointment);
     return appointment;
   }
 
-  public void updateAppointment(String id, AppointmentUpdateDto appointmentUpdateDto) {
-    AuthenticatedUserInfo authenticatedUserInfo = AuthUtils.getAuthenticatedUserInfo();
-    Role role = authenticatedUserInfo.role();
-    String roleId = authenticatedUserInfo.roleId();
+  public Appointment updateAppointment(UUID id, AppointmentUpdateDto dto) {
+    AuthenticatedUserInfo auth = AuthUtils.getAuthenticatedUserInfo();
+    Appointment appointment = appointmentRepository.findById(id)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Appointment not found"));
 
-    Appointment appointment = appointmentRepository.findById(id);
+    checkOwnership(auth, appointment);
 
-    if (appointment != null) {
-      if (role.equals(Role.DOCTOR) && !appointment.getDoctorId().equals(roleId)) {
-        throw new UnauthorizedOperationException("doctor ID mismatch");
-      }
+    if (dto.status() != null) appointment.setStatus(dto.status());
+    if (dto.visitReason() != null) appointment.setVisitReason(dto.visitReason());
 
-      if (role.equals(Role.PATIENT) && !appointment.getPatientId().equals(roleId)) {
-        throw new UnauthorizedOperationException("patient ID mismatch");
-      }
-    }
-
-    appointmentRepository.update(id, appointmentUpdateDto.status(),
-        appointmentUpdateDto.visitReason());
+    return appointmentRepository.save(appointment);
   }
 
-  public void deleteAppointment(String id) {
-      Appointment deleted = appointmentRepository.delete(id);
-
-      if (deleted == null) {
-        throw new RuntimeException("Appointment delete failed");
-      }
+  public void deleteAppointment(UUID id) {
+    Appointment appointment = appointmentRepository.findById(id)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Appointment not found"));
+    appointment.setDeletedAt(Instant.now());
+    appointmentRepository.save(appointment);
   }
 
-  public Appointment createAppointment(AppointmentCreateDto appointmentCreateDto) {
-    AuthenticatedUserInfo authenticatedUserInfo = AuthUtils.getAuthenticatedUserInfo();
-    String patientId = authenticatedUserInfo.roleId();
+  @Transactional
+  public Appointment createAppointment(AppointmentCreateDto dto) {
+    AuthenticatedUserInfo auth = AuthUtils.getAuthenticatedUserInfo();
+    UUID patientId = auth.roleId();
+    LocalDate date = dto.startTime().toLocalDate();
+    int dow = date.getDayOfWeek().getValue();
 
-    String slotId = appointmentCreateDto.slotId();
-    String visitReason = appointmentCreateDto.visitReason();
+    if (scheduleExclusionRepository.existsByProviderIdAndExcludedDate(dto.providerId(), date)) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Doctor not available on this date");
+    }
 
-    return appointmentRepository.create(patientId, slotId,
-        visitReason);
+    ProviderSchedule schedule = scheduleRepository
+        .findActiveByProviderIdAndDayOfWeek(dto.providerId(), dow, date)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+            "No schedule found for this doctor on this day"));
+
+    validateSlotTime(dto.startTime().toLocalTime(), schedule);
+
+    Appointment appointment = new Appointment();
+    appointment.setPatientId(patientId);
+    appointment.setProviderId(dto.providerId());
+    appointment.setStartTime(dto.startTime());
+    appointment.setEndTime(dto.startTime().plusMinutes(schedule.getSlotDurationMinutes()));
+    appointment.setVisitReason(dto.visitReason());
+    appointment.setStatus(AppointmentStatus.PENDING_APPROVAL);
+
+    return appointmentRepository.save(appointment);
   }
 
-  private Query buildQuery(SlotFilter filter) {
-    Query query = new Query();
-
-    String doctorId = filter.getDoctorId();
-    LocalDateTime from = filter.getFrom();
-    LocalDateTime to = filter.getTo();
-    SlotStatus status = filter.getStatus();
-
-    if (doctorId != null) {
-      query.addCriteria(Criteria.where("doctor_id").is(doctorId));
+  private void validateSlotTime(LocalTime startTime, ProviderSchedule schedule) {
+    LocalTime cursor = schedule.getStartTime();
+    while (!cursor.plusMinutes(schedule.getSlotDurationMinutes()).isAfter(schedule.getEndTime())) {
+      if (cursor.equals(startTime)) return;
+      cursor = cursor.plusMinutes(schedule.getSlotDurationMinutes());
     }
-
-    if (from != null) {
-      query.addCriteria(Criteria.where("start_time").gte(from));
-    }
-
-    if (to != null) {
-      query.addCriteria(Criteria.where("end_time").lte(to));
-    }
-
-    if (status != null) {
-      query.addCriteria(Criteria.where("status").is(status));
-    }
-
-    return query;
+    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid slot time");
   }
 
-  private Query buildQuery(AppointmentFilter filter) {
-    Query query = new Query();
-
-    String patientId = filter.getPatientId();
-    String doctorId = filter.getDoctorId();
-    LocalDateTime from = filter.getFrom();
-    LocalDateTime to = filter.getTo();
-    AppointmentStatus status = filter.getStatus();
-
-    if (patientId != null) {
-      query.addCriteria(Criteria.where("patient_id").is(patientId));
+  private void checkOwnership(AuthenticatedUserInfo auth, Appointment appointment) {
+    if (auth.role().equals(Role.DOCTOR) && !appointment.getProviderId().equals(auth.roleId())) {
+      throw new UnauthorizedOperationException("doctor ID mismatch");
     }
-
-    if (doctorId != null) {
-      query.addCriteria(Criteria.where("doctor_id").is(doctorId));
+    if (auth.role().equals(Role.PATIENT) && !appointment.getPatientId().equals(auth.roleId())) {
+      throw new UnauthorizedOperationException("patient ID mismatch");
     }
-
-    if (from != null) {
-      query.addCriteria(Criteria.where("slot.start_time").gte(from));
-    }
-
-    if (to != null) {
-      query.addCriteria(Criteria.where("slot.end_time").lte(to));
-    }
-
-    if (status != null) {
-      query.addCriteria(Criteria.where("status").is(status));
-    }
-
-    return query;
   }
 }

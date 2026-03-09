@@ -1,16 +1,22 @@
 spring:
   application:
-    name: "dbms-healthcare"
-  data:
-    mongodb:
-      uri: mongodb://user:pass@localhost:27017/healthcare?authSource=admin
-      auto-index-creation: true
-      admin:
-        uri: mongodb://admin_user:admin_pass@localhost:27017/healthcare?authSource=healthcare
-      doctor:
-        uri: mongodb://doctor_user:doctor_pass@localhost:27017/healthcare?authSource=healthcare
-      patient:
-        uri: mongodb://patient_user:patient_pass@localhost:27017/healthcare?authSource=healthcare
+    name: "patient-management"
+  datasource:
+    url: jdbc:${DB_URL:postgresql://localhost:5432/patient_management_db}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        jdbc:
+          time_zone: UTC
 
 server:
   max-http-request-header-size: 65536

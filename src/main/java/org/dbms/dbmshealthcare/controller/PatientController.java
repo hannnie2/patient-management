@@ -3,6 +3,7 @@ package org.dbms.dbmshealthcare.controller;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.List;
+import java.util.UUID;
 import org.dbms.dbmshealthcare.dto.PatientCreateDto;
 import org.dbms.dbmshealthcare.dto.PatientUpdateDto;
 import org.dbms.dbmshealthcare.model.Patient;
@@ -29,35 +30,35 @@ public class PatientController {
     this.patientService = patientService;
   }
 
-  @Operation(summary = "Create a new patient", description = "Creates a new patient record in the system based on the provided data")
+  @Operation(summary = "Create a new patient")
   @PostMapping
   @ResponseStatus(HttpStatus.CREATED)
   public Patient createPatient(@RequestBody PatientCreateDto patientCreateDto) {
     return patientService.createPatient(patientCreateDto);
   }
 
-  @Operation(summary = "Get all patients", description = "Retrieves a list of all patients in the system")
+  @Operation(summary = "Get all patients")
   @GetMapping
   public List<Patient> getAllPatients() {
     return patientService.getAllPatients();
   }
 
-  @Operation(summary = "Get patient by ID", description = "Retrieves a specific patient by their unique identifier")
+  @Operation(summary = "Get patient by ID")
   @GetMapping("/{id}")
-  public Patient getPatientById(@PathVariable String id) {
+  public Patient getPatientById(@PathVariable UUID id) {
     return patientService.getPatientById(id);
   }
 
-  @Operation(summary = "Update patient information", description = "Updates an existing patient's information based on the provided data")
+  @Operation(summary = "Update patient information")
   @PutMapping("/{id}")
-  public Patient updatePatient(@PathVariable String id, @RequestBody PatientUpdateDto patientUpdateDto) {
+  public Patient updatePatient(@PathVariable UUID id, @RequestBody PatientUpdateDto patientUpdateDto) {
     return patientService.updatePatient(id, patientUpdateDto);
   }
 
-  @Operation(summary = "Delete patient", description = "Removes a patient record from the system by their ID")
+  @Operation(summary = "Delete patient")
   @DeleteMapping("/{id}")
   @ResponseStatus(HttpStatus.NO_CONTENT)
-  public void deletePatient(@PathVariable String id) {
+  public void deletePatient(@PathVariable UUID id) {
     patientService.deletePatient(id);
   }
-} 
+}
